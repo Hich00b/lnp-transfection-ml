@@ -1,3 +1,8 @@
+---------------------------------------------------------------------------------------------------
+
+Preprint published on ChemRxiv: https://doi.org/10.26434/chemrxiv.15007788/v1
+
+---------------------------------------------------------------------------------------------------
 # LNP-Transfection: Predicting LNP Transfection Efficiency from SMILES
 
 An end-to-end Python pipeline that predicts the **cell-specific transfection efficiency** of ionizable lipid nanoparticles (LNPs) directly from chemical SMILES strings. It uses ECFP4 Morgan fingerprints and physicochemical descriptors alongside an XGBoost regressor. The pipeline supports **K-fold cross-validation**, **Murcko scaffold splitting**, and **buffered similarity splitting** to ensure robust generalization to unseen chemical spaces. The buffered similarity splitting approach enforces a minimum distance buffer between training and test molecules, providing mathematically guaranteed separation. SHAP (SHapley Additive exPlanations) is integrated to provide feature attribution, revealing how specific substructures and physical properties (such as Molecular Weight and Lipophilicity) drive biological performance.
