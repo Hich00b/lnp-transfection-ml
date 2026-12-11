@@ -36,14 +36,13 @@ env/
 Thumbs.db
 .idea/
 .vscode/
-code_fix.md
-models/xgb_transfection.pkl
-verify_clustering.py
-check_clustering.py
-FINAL_SUMMARY.md
-.gitignore
-debug_buffered.py
-RUNNING_SUMMARY.txt
-TASK_COMPLETION_SUMMARY.md
-final_repo_sync.md
-VERIFICATION_SUMMARY.md
+
+# Local assistant/editor state, never published
+.claude/
+
+# Scratch and superseded working files, kept locally in _scratch/, never published
+_scratch/
+
+# Exploratory result directories, not part of the published analysis
+results/tables_rawtest/
+results/tables_smoke/

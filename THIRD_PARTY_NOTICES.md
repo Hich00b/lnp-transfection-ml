@@ -1,24 +1,52 @@
 # Third-Party Notices
 
 This project uses the AGILE (AI-Guided Ionizable Lipid Engineering) dataset —
-1,200 ionizable lipid structures (SMILES) with measured HeLa transfection 
-efficiency. No code from the AGILE repository is used here; this project's 
-pipeline (`data_processing.py`, `train.py`, `evaluate.py`, `predict.py`) 
-is independent, original work by the author. The dataset's source repository 
-is released under the MIT license, reproduced below.
+1,200 ionizable lipid structures (SMILES) with measured HeLa transfection
+efficiency. No code from the AGILE repository is used here; this project's
+pipeline (`data_processing.py`, `train.py`, `evaluate.py`, `predict.py`,
+`factorial_analysis.py`) is independent, original work by the author. The
+dataset's source repository is released under the MIT license, reproduced
+below.
 
-**A note on scope:** MIT is a software license that grants permission to use, 
-modify, and redistribute *code*. Whether it was intended by the AGILE authors 
-to also cover the dataset files bundled in that repository is not stated 
-explicitly in the license text itself. Treating the dataset as MIT-licensed 
-here is a reasonable reading given it ships in an MIT-licensed repo with no 
-separate data license attached.
+**Files redistributed from AGILE.** This repository includes one file taken
+verbatim from the AGILE repository:
+
+- `data/raw/AGILE_smiles_with_value_group.csv` — AGILE's released experimental
+  table for the 1,200-lipid library. Columns used here are
+  `combined_mol_SMILES`, `A_smiles`, `B_smiles`, `C_smiles` (the amine head
+  group and the two tail building blocks of each lipid) and `expt_Hela` (the
+  log2 transfection readout). It is included because the factorial analysis in
+  `src/factorial_analysis.py` requires the per-component building-block
+  columns, which `data/raw/dataset.csv` does not carry, and without it none of
+  that analysis can be reproduced. The file is unmodified; the MIT copyright
+  notice below is reproduced as that license requires.
+
+`data/raw/dataset.csv` is a derived two-column extract of the same table
+(`combined_mol_SMILES` renamed to `SMILES`, `expt_Hela` renamed to
+`Transfection`). `src/factorial_analysis.py` verifies row for row that the two
+files agree before computing anything.
+
+**A note on scope:** MIT is a software license that grants permission to use,
+modify, and redistribute *code*. Whether it was intended by the AGILE authors
+to also cover the dataset files bundled in that repository is not stated
+explicitly in the license text itself. Treating the dataset as MIT-licensed
+here is a reasonable reading given it ships in an MIT-licensed repo with no
+separate data license attached. Note separately that the AGILE *article* and
+its supplementary material are published under CC BY-NC-ND 4.0, which governs
+reuse of that article's text and figures but not of the files in the code
+repository; no article text or figures are reproduced here.
 
 ---
 
 ## AGILE
 
 Source: https://github.com/bowang-lab/AGILE
+
+Paper: Xu, Y.; Ma, S.; Cui, H.; Chen, J.; Xu, S.; Gong, F.; Golubovic, A.;
+Zhou, M.; Wang, K. C.; Varley, A.; Lu, R. X. Z.; Wang, B.; Li, B. AGILE
+Platform: A Deep Learning Powered Approach to Accelerate LNP Development for
+mRNA Delivery. *Nat. Commun.* **2024**, *15* (1), 6305.
+https://doi.org/10.1038/s41467-024-50619-z
 
 MIT License
 
