@@ -1,4 +1,4 @@
-# Data (never commit raw datasets or generated artifacts)
+# Data (never commit raw datasets)
 
 data/raw/*.tsv
 data/raw/*.xlsx
@@ -36,9 +36,6 @@ env/
 Thumbs.db
 .idea/
 .vscode/
-
-# Local assistant/editor state, never published
-.claude/
 
 # Scratch and superseded working files, kept locally in _scratch/, never published
 _scratch/
