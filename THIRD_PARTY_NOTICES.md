@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This project uses the AGILE (AI-Guided Ionizable Lipid Engineering) dataset —
+This project uses the AGILE (AI-Guided Ionizable Lipid Engineering) dataset -
 1,200 ionizable lipid structures (SMILES) with measured HeLa transfection
 efficiency. No code from the AGILE repository is used here; this project's
 pipeline (`data_processing.py`, `train.py`, `evaluate.py`, `predict.py`,
@@ -11,7 +11,7 @@ below.
 **Files redistributed from AGILE.** This repository includes one file taken
 verbatim from the AGILE repository:
 
-- `data/raw/AGILE_smiles_with_value_group.csv` — AGILE's released experimental
+- `data/raw/AGILE_smiles_with_value_group.csv` - AGILE's released experimental
   table for the 1,200-lipid library. Columns used here are
   `combined_mol_SMILES`, `A_smiles`, `B_smiles`, `C_smiles` (the amine head
   group and the two tail building blocks of each lipid) and `expt_Hela` (the
