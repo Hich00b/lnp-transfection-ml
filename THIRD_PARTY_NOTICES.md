@@ -1,12 +1,12 @@
 # Third-Party Notices
 
 This project uses the AGILE (AI-Guided Ionizable Lipid Engineering) dataset -
-1,200 ionizable lipid structures (SMILES) with measured HeLa transfection
-efficiency. No code from the AGILE repository is used here; this project's
-pipeline (`data_processing.py`, `train.py`, `evaluate.py`, `predict.py`,
-`factorial_analysis.py`) is independent, original work by the author. The
-dataset's source repository is released under the MIT license, reproduced
-below.
+1,200 ionizable lipid structures (SMILES) with measured transfection
+efficiency in HeLa and in RAW 264.7 cells. No code from the AGILE repository
+is used here; this project's pipeline (`data_processing.py`, `train.py`,
+`evaluate.py`, `predict.py`, `factorial_analysis.py`) is independent,
+original work by the author. The dataset's source repository is released
+under the MIT license, reproduced below.
 
 **Files redistributed from AGILE.** This repository includes one file taken
 verbatim from the AGILE repository:
@@ -14,8 +14,9 @@ verbatim from the AGILE repository:
 - `data/raw/AGILE_smiles_with_value_group.csv` - AGILE's released experimental
   table for the 1,200-lipid library. Columns used here are
   `combined_mol_SMILES`, `A_smiles`, `B_smiles`, `C_smiles` (the amine head
-  group and the two tail building blocks of each lipid) and `expt_Hela` (the
-  log2 transfection readout). It is included because the factorial analysis in
+  group and the two tail building blocks of each lipid) and both readout
+  columns, `expt_Hela` and `expt_Raw` (log2 transfection in HeLa and in RAW
+  264.7 cells respectively). It is included because the factorial analysis in
   `src/factorial_analysis.py` requires the per-component building-block
   columns, which `data/raw/dataset.csv` does not carry, and without it none of
   that analysis can be reproduced. The file is unmodified; the MIT copyright
