@@ -464,9 +464,15 @@ def buffered_leave_one_group_out(
 # ------------------------------ #
 # Model helpers
 # ---------------------------- #
-def make_model() -> XGBRegressor:
-    """Construct the XGBoost regressor with the project defaults."""
-    return XGBRegressor(**XGB_PARAMS)
+def make_model(overrides: dict | None = None) -> XGBRegressor:
+    """Construct the XGBoost regressor with the project defaults.
+
+    ``overrides`` replaces individual hyperparameters without touching
+    ``XGB_PARAMS``. It exists so that an analysis can be repeated under a
+    configuration that is reproducible across platforms, and defaults to
+    nothing so every existing caller is unaffected.
+    """
+    return XGBRegressor(**{**XGB_PARAMS, **(overrides or {})})
 
 
 # ----------------------- #
@@ -562,10 +568,14 @@ def train_leave_one_group_out(X, y, meta, models_dir, model_name, target,
 def fit_model(
     X_train: pd.DataFrame,
     y_train: pd.Series,
+    overrides: dict | None = None,
 ) -> XGBRegressor:
-    """Fit the model, using early stopping on an internal validation slice."""
+    """Fit the model, using early stopping on an internal validation slice.
+
+    ``overrides`` is passed through to ``make_model``; see that function.
+    """
     n_train = len(X_train)
-    model = make_model()
+    model = make_model(overrides)
     if n_train < 50:
         logger.info("Small training set (%d); fitting without early stopping.", n_train)
         model.fit(X_train, y_train, verbose=False)
@@ -577,7 +587,7 @@ def fit_model(
         X_train, y_train, test_size=INTERNAL_VAL_FRAC, random_state=42, shuffle=True
     )
     # Pass early_stopping_rounds to the constructor
-    model = make_model()
+    model = make_model(overrides)
     model.set_params(early_stopping_rounds=EARLY_STOPPING_ROUNDS)
     model.fit(
         X_tr, y_tr,
@@ -591,7 +601,7 @@ def fit_model(
             getattr(model, "best_iteration", 0) + 1,
         )
     # Refit on the full training fold with the chosen iteration count.
-    final = make_model()
+    final = make_model(overrides)
     final.set_params(
         n_estimators=getattr(model, "best_iteration", XGB_PARAMS["n_estimators"]) + 1
     )

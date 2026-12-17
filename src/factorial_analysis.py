@@ -124,12 +124,15 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+from itertools import combinations
 from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from rdkit import Chem, DataStructs, RDLogger
 from rdkit.Chem import Descriptors, rdFingerprintGenerator, rdMolDescriptors
+from rdkit.Chem.Scaffolds import MurckoScaffold
+from rdkit.ML.Cluster import Butina
 from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import KFold, train_test_split
@@ -526,18 +529,32 @@ def run_benchmark(
     df: pd.DataFrame,
     cells: Sequence[str],
     seeds: Sequence[int],
-) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Both protocols x all representations x all seeds x all cell lines."""
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Both protocols x all representations x all seeds x all cell lines.
+
+    The third frame is the out-of-fold prediction dump: one row per lipid for
+    each cell line, protocol and representation, for the first seed only, so
+    that predictions and residuals can be looked at without refitting. It is
+    copied out of the same ``pred`` arrays the pooled metrics are computed
+    from, so it changes no number here.
+    """
     runs: List[Dict[str, object]] = []
     per_fold: List[Dict[str, object]] = []
+    preds: List[pd.DataFrame] = []
     n = len(df)
     A = df[COMPONENT_COLS[0]].values
     lohgo = [(h, np.where(A != h)[0], np.where(A == h)[0]) for h in sorted(set(A))]
+    fold_lohgo = np.zeros(n, dtype=int)
+    for k, (_head, _tr, _te) in enumerate(lohgo, start=1):
+        fold_lohgo[_te] = k
 
     for cell in cells:
         y = df[CELL_LINES[cell]]
         for seed in seeds:
             rcv = list(KFold(n_splits=5, shuffle=True, random_state=seed).split(np.arange(n)))
+            fold_rcv = np.zeros(n, dtype=int)
+            for k, (_tr, _te) in enumerate(rcv, start=1):
+                fold_rcv[_te] = k
             for name, X in features.items():
                 pred = np.zeros(n)
                 for tr, te in rcv:
@@ -547,6 +564,13 @@ def run_benchmark(
                              **_pooled(y.values, pred)})
                 LOGGER.info("%-5s seed %d  random_cv  %-10s R2=%+.4f",
                             cell, seed, name, runs[-1]["R2"])
+                if seed == seeds[0]:
+                    preds.append(pd.DataFrame({
+                        "cell_line": cell, "protocol": "random_cv",
+                        "features": name, "seed": seed, "fold": fold_rcv,
+                        "held_out": "", "row": np.arange(n),
+                        "smiles": df["SMILES"].values,
+                        "y_true": y.values, "y_pred": pred}))
             for name, X in features.items():
                 pred = np.zeros(n)
                 for head, tr, te in lohgo:
@@ -563,6 +587,13 @@ def run_benchmark(
                              **_pooled(y.values, pred)})
                 LOGGER.info("%-5s seed %d  LOHGO      %-10s R2=%+.4f",
                             cell, seed, name, runs[-1]["R2"])
+                if seed == seeds[0]:
+                    preds.append(pd.DataFrame({
+                        "cell_line": cell, "protocol": "LOHGO",
+                        "features": name, "seed": seed, "fold": fold_lohgo,
+                        "held_out": A, "row": np.arange(n),
+                        "smiles": df["SMILES"].values,
+                        "y_true": y.values, "y_pred": pred}))
 
     runs_df = pd.DataFrame(runs)
     summary = (
@@ -573,7 +604,8 @@ def run_benchmark(
              MAE_mean=("MAE", "mean"), MAE_sd=("MAE", "std"))
         .reset_index()
     )
-    return summary, pd.DataFrame(per_fold)
+    dump = pd.concat(preds, ignore_index=True) if preds else pd.DataFrame()
+    return summary, pd.DataFrame(per_fold), dump
 
 
 # --------------------------------------------------------------------------- #
@@ -883,6 +915,219 @@ def fingerprint_variants(smiles: Sequence[str],
     return out
 
 
+def collision_pairs(X: pd.DataFrame, df: pd.DataFrame,
+                    labels: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Lipids that share a feature row, and therefore cannot be told apart.
+
+    The representation ceiling is one minus the share of variance trapped
+    inside these groups, so this table is the ceiling's working: it names every
+    pair the features cannot resolve and gives the potency each member actually
+    had. Intended for the count fingerprint, where the surviving collisions are
+    chemically interpretable, but it works for any feature matrix.
+
+    Columns describe the pair, not one lipid: the component each member carries,
+    the carbon count of each tail, and the measured potency difference in both
+    cell lines.
+    """
+    key = X.astype(str).agg("|".join, axis=1).values
+    groups: Dict[str, List[int]] = {}
+    for i, k in enumerate(key):
+        groups.setdefault(k, []).append(i)
+
+    lab: Dict[Tuple[str, str], str] = {}
+    if labels is not None:
+        lab = {(r.block, r.smiles): r.label for r in labels.itertuples()}
+
+    carbons: Dict[str, int] = {}
+
+    def n_carbon(smi: str) -> int:
+        if smi not in carbons:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is None:
+                raise ValueError(f"RDKit failed to parse component SMILES: {smi!r}")
+            carbons[smi] = sum(1 for a in mol.GetAtoms() if a.GetSymbol() == "C")
+        return carbons[smi]
+
+    A, B, C = COMPONENT_COLS
+    rows: List[Dict[str, object]] = []
+    for gid, (_, members) in enumerate(
+            (kv for kv in groups.items() if len(kv[1]) > 1), start=1):
+        for i, j in combinations(sorted(members), 2):
+            ri, rj = df.iloc[i], df.iloc[j]
+            tail_i = n_carbon(ri[B]) + n_carbon(ri[C])
+            tail_j = n_carbon(rj[B]) + n_carbon(rj[C])
+            row: Dict[str, object] = {
+                "group_id": gid, "group_size": len(members), "row_i": i, "row_j": j,
+                "smiles_i": ri["SMILES"], "smiles_j": rj["SMILES"],
+            }
+            for block, col in zip("ABC", COMPONENT_COLS):
+                row[f"{block}_i"] = lab.get((block, ri[col]), ri[col])
+                row[f"{block}_j"] = lab.get((block, rj[col]), rj[col])
+                row[f"{block}_differs"] = bool(ri[col] != rj[col])
+            row.update({
+                "B_carbon_i": n_carbon(ri[B]), "B_carbon_j": n_carbon(rj[B]),
+                "C_carbon_i": n_carbon(ri[C]), "C_carbon_j": n_carbon(rj[C]),
+                "tail_carbon_i": tail_i, "tail_carbon_j": tail_j,
+                "tail_carbon_conserved": tail_i == tail_j,
+            })
+            for cell, col in CELL_LINES.items():
+                row[f"{cell}_i"] = float(ri[col])
+                row[f"{cell}_j"] = float(rj[col])
+                row[f"{cell}_diff"] = float(ri[col] - rj[col])
+            rows.append(row)
+
+    out = pd.DataFrame(rows)
+    if len(out):
+        for cell in CELL_LINES:
+            d = out[f"{cell}_diff"].values
+            # Variance trapped inside collision groups, as a share of the
+            # library total: exactly 1 minus the ceiling for these features.
+            ss_within = float((d ** 2).sum() / 2.0)
+            ss_total = float(((df[CELL_LINES[cell]].values
+                               - df[CELL_LINES[cell]].values.mean()) ** 2).sum())
+            LOGGER.info("collisions: %-5s %d pairs, mean |difference| %.4f, "
+                        "trapped variance %.2f%% (ceiling %.4f)",
+                        cell, len(out), float(np.abs(d).mean()),
+                        100 * ss_within / ss_total, 1 - ss_within / ss_total)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Results 19-21: the library's own chemistry, with no model involved
+# --------------------------------------------------------------------------- #
+
+# Head-group rings present in this library, tried in this order. A lipid whose
+# Murcko scaffold matches none of them but still has a ring is "other"; one
+# with no ring at all is "acyclic".
+RING_PATTERNS: Dict[str, str] = {
+    "piperidine": "C1CCNCC1",
+    "pyrrolidine": "C1CCNC1",
+    "morpholine": "C1COCCN1",
+    "piperazine": "C1CNCCN1",
+    "pyrazole": "c1ccnn1",
+}
+SWEEP_CUTOFFS: Tuple[float, ...] = (0.05, 0.10, 0.15, 0.20, 0.25,
+                                    0.30, 0.35, 0.40, 0.45, 0.50)
+SWEEP_MIN_CLUSTER = 10
+
+
+def _morgan_fps(smiles: Sequence[str], radius: int = 2, n_bits: int = 2048):
+    """Molecules and their Morgan fingerprints, or an error naming the failure."""
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
+    mols = [Chem.MolFromSmiles(s) for s in smiles]
+    bad = [s for s, m in zip(smiles, mols) if m is None]
+    if bad:
+        raise ValueError(f"RDKit could not parse {len(bad)} SMILES, first: {bad[0]}")
+    return mols, [gen.GetFingerprint(m) for m in mols]
+
+
+def classify_scaffold(mol, patterns: Dict[str, object]) -> str:
+    scaffold = MurckoScaffold.GetScaffoldForMol(mol)
+    if (scaffold is None or scaffold.GetNumAtoms() == 0
+            or scaffold.GetRingInfo().NumRings() == 0):
+        return "acyclic"
+    for name, patt in patterns.items():
+        if patt is not None and scaffold.HasSubstructMatch(patt):
+            return name
+    return "other"
+
+
+def chemical_space(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per lipid: scaffold class, nearest neighbour, four descriptors."""
+    mols, fps = _morgan_fps(df["SMILES"].values)
+    patterns = {name: Chem.MolFromSmarts(smarts)
+                for name, smarts in RING_PATTERNS.items()}
+    nn = np.zeros(len(mols))
+    for i in range(len(mols)):
+        sims = np.asarray(DataStructs.BulkTanimotoSimilarity(fps[i], fps))
+        sims[i] = -1.0                      # a molecule is not its own neighbour
+        nn[i] = sims.max()
+    out = pd.DataFrame({
+        "row": np.arange(len(mols)),
+        "smiles": df["SMILES"].values,
+        "scaffold_class": [classify_scaffold(m, patterns) for m in mols],
+        "nn_tanimoto": nn,
+        "MolWt": [Descriptors.MolWt(m) for m in mols],
+        "NumRotatableBonds": [Descriptors.NumRotatableBonds(m) for m in mols],
+        "TPSA": [Descriptors.TPSA(m) for m in mols],
+        "MolLogP": [Descriptors.MolLogP(m) for m in mols],
+    })
+    LOGGER.info("chemical space: %d scaffold classes; nearest-neighbour Tanimoto "
+                "median %.3f (%.3f to %.3f)", out.scaffold_class.nunique(),
+                float(np.median(nn)), float(nn.min()), float(nn.max()))
+    return out
+
+
+def buffer_cutoff_sweep(df: pd.DataFrame,
+                        cutoffs: Sequence[float] = SWEEP_CUTOFFS,
+                        min_cluster_size: int = SWEEP_MIN_CLUSTER) -> pd.DataFrame:
+    """Butina clustering across Tanimoto cutoffs, with the buffer's cost at each.
+
+    ``avg_pct_dropped`` is the share of the rest of the library that a buffered
+    leave-one-cluster-out split has to discard from training, averaged over the
+    qualifying clusters, because it sits closer to the held-out cluster than
+    ``cutoff``. It is the price paid for the leakage guarantee, and it is what
+    makes a cutoff above about 0.2 impractical here.
+    """
+    _, fps = _morgan_fps(df["SMILES"].values)
+    n = len(fps)
+    sim = np.ones((n, n))
+    flat: List[float] = []
+    for i in range(1, n):                   # lower triangle, the order Butina wants
+        row = DataStructs.BulkTanimotoSimilarity(fps[i], fps[:i])
+        sim[i, :i] = row
+        sim[:i, i] = row
+        flat.extend(1.0 - s for s in row)
+    rows: List[Dict[str, object]] = []
+    for cutoff in cutoffs:
+        clusters = Butina.ClusterData(flat, n, distThresh=cutoff, isDistData=True)
+        big = [c for c in clusters if len(c) >= min_cluster_size]
+        covered: set = set()
+        dropped: List[float] = []
+        for group in big:
+            test = np.asarray(group, dtype=int)
+            covered.update(int(i) for i in group)
+            mask = np.ones(n, dtype=bool)
+            mask[test] = False
+            nearest = sim[np.ix_(mask, test)].max(axis=1)
+            dropped.append(100.0 * float(((1.0 - nearest) < cutoff).sum())
+                           / int(mask.sum()))
+        rows.append({
+            "cutoff": float(cutoff),
+            "min_cluster_size": min_cluster_size,
+            "n_clusters_total": len(clusters),
+            "n_clusters_qualifying": len(big),
+            "largest_cluster": max((len(c) for c in clusters), default=0),
+            "n_covered": len(covered),
+            "pct_covered": 100.0 * len(covered) / n,
+            "avg_pct_dropped": float(np.mean(dropped)) if dropped else np.nan,
+        })
+        LOGGER.info("cutoff %.2f: %4d clusters, %3d with >= %d members, "
+                    "%4d lipids covered, %.2f%% of training dropped on average",
+                    cutoff, len(clusters), len(big), min_cluster_size,
+                    len(covered), rows[-1]["avg_pct_dropped"])
+    return pd.DataFrame(rows)
+
+
+def fingerprint_occupancy(df: pd.DataFrame, n_bits: int = 2048,
+                          radius: int = 2) -> pd.DataFrame:
+    """How often each of the 2048 ECFP4 bits is set across the library."""
+    _, fps = _morgan_fps(df["SMILES"].values, radius=radius, n_bits=n_bits)
+    mat = np.array([fp.ToList() for fp in fps], dtype=np.uint8)
+    prevalence = mat.mean(axis=0)
+    never = int((prevalence == 0).sum())
+    always = int((prevalence == 1).sum())
+    LOGGER.info("fingerprint occupancy: %d bits never set, %d always set, "
+                "%d variable, so the effective dimensionality is %d not %d",
+                never, always, n_bits - never - always,
+                n_bits - never - always, n_bits)
+    return pd.DataFrame({
+        "bit_index": np.arange(n_bits),
+        "prevalence": prevalence,
+        "n_molecules_set": mat.sum(axis=0).astype(int),
+    })
+
+
 def run_fingerprints(df: pd.DataFrame, cells: Sequence[str], seeds: Sequence[int],
                      onehot: pd.DataFrame | None = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Result 14: does a wider or count-based fingerprint close the gap?
@@ -1088,6 +1333,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="also run the Morgan variants: radius 2 and 3, 2048 and "
                              "16384 bits, binary and count, plus MACCS keys "
                              "(slow: ~35 min per seed for both cell lines)")
+    parser.add_argument("--chemspace", action="store_true",
+                        help="write the library's chemical space, the buffered-split "
+                             "cutoff sweep and the fingerprint bit occupancy "
+                             "(fast: no model is fitted)")
+    parser.add_argument("--collisions", action="store_true",
+                        help="write the lipid pairs the count fingerprint cannot "
+                             "resolve (fast: no model is fitted)")
     parser.add_argument("--families", action="store_true",
                         help="also cross representation with model family: ridge, rf, "
                              "svr, mlp, xgb under random CV "
@@ -1181,13 +1433,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         features = {"ecfp4": X_ecfp4, "onehot": X_onehot, "onehot_ab": X_onehot_ab}
         print(f"\n{'='*72}\nREPRESENTATION BENCHMARK, cells {cells}, seeds {list(args.seeds)}"
               f"\n{'='*72}")
-        summary, per_fold = run_benchmark(features, df, cells, args.seeds)
+        summary, per_fold, oof_preds = run_benchmark(features, df, cells, args.seeds)
         print(summary.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
+        print(f"\nout-of-fold predictions dumped for seed {args.seeds[0]}: "
+              f"{len(oof_preds)} rows")
         writes["08_model_comparison.csv"] = summary
         writes["09_LOHGO_per_fold.csv"] = per_fold
         writes["10_component_label_key.csv"] = key
+        writes["18_oof_predictions.csv"] = oof_preds
 
-    if args.extended or args.sweep or args.fingerprints or args.families:
+    if (args.extended or args.sweep or args.fingerprints or args.families
+            or args.collisions):
         reps, rep_key = build_representations(df)
         writes["10_component_label_key.csv"] = rep_key
 
@@ -1235,6 +1491,45 @@ def main(argv: Sequence[str] | None = None) -> None:
         writes["14_fingerprint_variants.csv"] = fp
         writes["14b_fingerprint_runs.csv"] = fp_runs
 
+
+    if args.chemspace:
+        print(f"\n{'='*72}\nLIBRARY CHEMISTRY, NO MODEL INVOLVED\n{'='*72}")
+        space = chemical_space(df)
+        print("Murcko scaffold class of each lipid:")
+        print(space.scaffold_class.value_counts().to_string())
+        nn = space.nn_tanimoto
+        print(f"\nnearest-neighbour ECFP4 Tanimoto: median {nn.median():.3f}, "
+              f"mean {nn.mean():.3f}, range {nn.min():.3f} to {nn.max():.3f}")
+        print("\ndescriptor correlations (Pearson):")
+        print(space[DESC_COLS].corr().to_string(float_format=lambda v: f"{v:.3f}"))
+
+        sweep = buffer_cutoff_sweep(df)
+        print("\nbuffered leave-one-cluster-out, cost across Tanimoto cutoffs:")
+        print(sweep.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+
+        occ = fingerprint_occupancy(df)
+        print(f"\nECFP4 bit occupancy: {int((occ.prevalence == 0).sum())} of 2048 bits "
+              f"are never set, {int((occ.prevalence == 1).sum())} are always set")
+
+        writes["19_chemical_space.csv"] = space
+        writes["20_buffer_cutoff_sweep.csv"] = sweep
+        writes["21_fingerprint_bit_occupancy.csv"] = occ
+
+    if args.collisions:
+        print(f"\n{'='*72}\nCOLLISIONS THE COUNT FINGERPRINT CANNOT RESOLVE"
+              f"\n{'='*72}")
+        # No model is fitted here: a collision is a property of the features.
+        counts = fingerprint_variants(
+            df["SMILES"].values,
+            variants=(("morgan_r2_2048_cnt", 2, 2048, True),))["morgan_r2_2048_cnt"]
+        pairs = collision_pairs(counts, df, labels=rep_key)
+        print(f"{len(pairs)} pairs in {pairs.group_id.nunique()} groups; "
+              f"differing in ester tail {int(pairs.B_differs.sum())}, "
+              f"isocyanide tail {int(pairs.C_differs.sum())}, "
+              f"head group {int(pairs.A_differs.sum())}; "
+              f"tail carbon conserved in {int(pairs.tail_carbon_conserved.sum())}")
+        writes["17_collision_pairs_counts.csv"] = pairs
+
     if args.families:
         print(f"\n{'='*72}\nMODEL FAMILY x REPRESENTATION, seeds "
               f"{list(args.family_seeds)}\n{'='*72}")
@@ -1252,9 +1547,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         LOGGER.warning("--families-lohgo has no effect without --families")
 
     if not (args.benchmark or args.extended or args.sweep or args.fingerprints
-            or args.families):
+            or args.families or args.collisions or args.chemspace):
         LOGGER.info("Skipping all model work; pass --benchmark, --extended, --sweep, "
-                    "--fingerprints or --families")
+                    "--fingerprints, --families, --collisions or --chemspace")
 
     for fname, table in writes.items():
         path = os.path.join(args.out, fname)
