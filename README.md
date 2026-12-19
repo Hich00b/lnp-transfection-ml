@@ -40,9 +40,20 @@ the factorial analysis needs. `data/raw/dataset.csv` holds SMILES and the HeLa
 target only, and is what the prediction pipeline uses.
 
 The library is a complete single-replicate factorial: 20 amine head groups x 12
-ester-linked tails x 5 isocyanide tails = 1,200 lipids, every combination made once
-and assayed in HeLa and RAW 264.7. `factorial_analysis.py` verifies that structure
-on load and aborts if it does not hold.
+ester-linked tails x 5 isocyanide tails = 1,200 lipids, every combination made once,
+with one potency value per lipid in HeLa and one in RAW 264.7.
+`factorial_analysis.py` verifies that structure on load and aborts if it does not
+hold.
+
+The AGILE report states no replicate count for this screen, in the paper or its
+Supporting Information, although it states one for every follow-up experiment. Its
+Supplementary Figures 5 and 22 plot the library as one point per lipid against
+experiment number with no error bars, and the values released here are exactly the
+values plotted: they reproduce the published performance bins in both cell lines and
+the bin thresholds back-solve to the drawn gridlines, 5 and 10 in HeLa and 2.5 and 6
+in RAW 264.7. The analysis therefore treats the design as single-replicate, which is
+what the released data support, rather than asserting a well count the source does
+not give.
 
 Please cite the original work for the data: Xu et al., *AGILE platform: a deep
 learning powered approach to accelerate LNP development for mRNA delivery*, Nature
